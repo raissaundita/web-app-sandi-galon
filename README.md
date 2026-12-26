@@ -2,7 +2,7 @@
 
 Website katalog dan pemesanan air galon, air mineral dus, dan gas LPG untuk area Keputih, Surabaya. Pesanan dikirim langsung ke WhatsApp admin.
 
-🌐 **Kunjungi website:** https://raissaundita.github.io/web-app-sandi-galon/
+🌐 **Kunjungi website:** https://raissaundita.github.io/web-sandi-galon/
 
 ![Halaman beranda](gambar/beranda.png)
 
