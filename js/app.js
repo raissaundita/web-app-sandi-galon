@@ -1,4 +1,3 @@
-// Tempel isi JavaScript.html di sini, TANPA tag <script>, lalu hapus baris 'const server = ...'
 // ===== Penyimpanan di browser (try: kadang diblokir dalam iframe) =====
 const ambil = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
 const taruh = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} };
@@ -33,6 +32,10 @@ const ikon = n => `<svg viewBox="0 0 24 24">${{
   pensil: '<path d="M4 20l4-1L20 7l-3-3L5 16z"/>',
   chat: '<path d="M21 12a9 9 0 0 1-13 8l-5 1 1-5a9 9 0 1 1 17-4z"/>'
 }[n]}</svg>`;
+
+// PERBAIKAN 4: hitung keranjang hanya dari produk yang masih ada di D.Produk
+// (produk yang dihapus/disembunyikan tidak ada di daftar ini, jadi tidak ikut dihitung)
+const hitungKeranjang = () => ((D && D.Produk) || []).reduce((jml, p) => jml + (cart[p.id] || 0), 0);
 
 // ===== Halaman pelanggan =====
 const HARGA = '<em>Hubungi admin untuk harga terbaru</em>';
@@ -174,7 +177,7 @@ function gambar() {
   document.documentElement.style.setProperty('--biru', s.warna_utama || '#0B6BCB');
   $('.logo').innerHTML = (s.logo ? `<img src="${x(s.logo)}" alt="">` : '💧 ') + x(s.nama_toko || 'Sandi Galon');
   $('#pengumuman').textContent = s.teks_pengumuman_area || '';
-  $('#jml').textContent = Object.values(cart).reduce((a, b) => a + b, 0);
+  $('#jml').textContent = hitungKeranjang();
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('aktif', b.dataset.hal === hal));
   document.body.classList.toggle('mode-admin', hal === 'admin' && !!token);
   $('#isi').innerHTML = HALAMAN[hal](s) + (hal === 'admin' ? '' : kaki(s));
@@ -183,6 +186,7 @@ function gambar() {
 function muatPublik() {
   return server('getPublik').then(d => {
     D = d; taruh('sg_data', d);
+    $('#jml').textContent = hitungKeranjang(); // angka keranjang selalu ikut data terbaru
     if (hal !== 'keranjang' && hal !== 'admin') gambar(); // jangan hapus isian yang sedang diketik
   });
 }
@@ -200,7 +204,7 @@ document.addEventListener('click', e => {
     cart[id] = (cart[id] || 0) + Number(d.n || 1);
     if (cart[id] <= 0) delete cart[id];
     taruh('sg_cart', cart);
-    if (d.tambah) { $('#modal').close(); $('#jml').textContent = Object.values(cart).reduce((a, b) => a + b, 0); toast('Masuk keranjang'); }
+    if (d.tambah) { $('#modal').close(); $('#jml').textContent = hitungKeranjang(); toast('Masuk keranjang'); }
     else { const isian = ['nm', 'area', 'almt'].map(i => $('#' + i)?.value); gambar(); ['nm', 'area', 'almt'].forEach((i, n) => { if ($('#' + i)) $('#' + i).value = isian[n]; }); }
   }
   if (d.detail) detail(d.detail);
@@ -222,12 +226,18 @@ document.addEventListener('click', e => {
   }
   if (t.id === 'masuk') {
     t.disabled = true; t.textContent = 'Memeriksa...';
-    server('login', $('#user').value, $('#sandi').value)
-      .then(k => { token = k; gambar(); return server('getAdmin', k); })
+    // PERBAIKAN 2: kirim juga "kunci HP" (tanda bahwa HP/laptop ini pernah berhasil login)
+    server('login', $('#user').value, $('#sandi').value, ambil('sg_hp', ''))
+      .then(k => { token = k.token; taruh('sg_hp', k.kunciHp); gambar(); return server('getAdmin', token); })
       .then(a => { A = a; gambar(); })
       .catch(err => { if ($('#galat')) { $('#galat').textContent = err.message; $('#galat').hidden = false; } t.disabled = false; t.textContent = 'Masuk'; });
   }
-  if (t.id === 'keluar') { token = ''; A = null; gambar(); }
+  // PERBAIKAN 1: saat logout, minta server menghapus sesi juga
+  if (t.id === 'keluar') {
+    const tokenLama = token;           // simpan dulu sebelum dikosongkan
+    token = ''; A = null; gambar();    // layar langsung keluar
+    server('logout', tokenLama).catch(() => toast('Sesi di server belum terhapus. Cek internetmu.'));
+  }
   if (d.tab) { tab = d.tab; edit = null; gambar(); }
   if (d.edit !== undefined) {
     if (d.sheet === 'Produk') { edit = d.edit; gambar(); scrollTo(0, 0); }
@@ -284,7 +294,13 @@ async function kecilkan(file, besar) {
 document.addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, n = f.dataset.sheet;
-  const obj = { ...(A[n].find(a => a.id === f.dataset.id) || {}), ...Object.fromEntries(new FormData(f)) };
+  // PERBAIKAN 3: tombol Simpan dimatikan selama proses
+  const tombol = f.querySelector('button:not([type="button"])');
+  if (tombol.disabled) return;         // sedang menyimpan, abaikan klik berikutnya
+  tombol.disabled = true;
+  // Data baru diberi ID sekali saja, jadi kalau terkirim ulang tidak jadi baris baru
+  if (!f.dataset.id) f.dataset.id = 'D' + crypto.randomUUID().replace(/-/g, '').slice(0, 8);
+  const obj = { ...(A[n].find(a => a.id === f.dataset.id) || {}), ...Object.fromEntries(new FormData(f)), id: f.dataset.id };
   try {
     for (const input of f.querySelectorAll('[data-gambar]'))
       if (input.files[0]) obj[input.dataset.gambar] = await kecilkan(input.files[0], input.dataset.gambar === 'gambar_hero');
@@ -293,6 +309,7 @@ document.addEventListener('submit', async e => {
     A[n] = A[n].filter(a => a.id !== hasil.id).concat(hasil);
     $('#modal').close(); edit = null; gambar(); toast('Tersimpan'); muatPublik();
   } catch (err) { toast(err.message); }
+  finally { tombol.disabled = false; } // nyalakan lagi (berhasil maupun gagal)
 });
 
 gambar();       // tampilkan data lama dulu (instan)
